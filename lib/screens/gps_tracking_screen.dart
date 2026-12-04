@@ -9,6 +9,7 @@ import 'package:moveup/models/activity.dart';
 import 'package:moveup/screens/save_activity_screen.dart';
 import 'package:moveup/services/profile_service.dart';
 import 'package:moveup/services/recording_notification.dart';
+import 'package:moveup/services/recording_draft.dart';
 import 'package:moveup/theme.dart';
 import 'package:moveup/utils/format.dart';
 import 'package:moveup/widgets/route_map.dart';
@@ -19,15 +20,17 @@ import 'package:moveup/services/voice_coach.dart';
 enum _RecordState { ready, recording, paused }
 
 class GpsTrackingScreen extends StatefulWidget {
-  const GpsTrackingScreen({super.key, this.initialType = SportType.run});
+  const GpsTrackingScreen({super.key, required this.uid, this.initialType = SportType.run, this.recovered});
 
+  final String uid;
+  final Activity? recovered;
   final SportType initialType;
 
   @override
   State<GpsTrackingScreen> createState() => _GpsTrackingScreenState();
 }
 
-class _GpsTrackingScreenState extends State<GpsTrackingScreen> {
+class _GpsTrackingScreenState extends State<GpsTrackingScreen> with WidgetsBindingObserver {
   // Default ke Jakarta sampai lokasi pertama didapat
   static const _defaultCenter = LatLng(-6.2088, 106.8456);
   // Titik GPS dengan akurasi lebih buruk dari ini tidak dimasukkan ke rute
@@ -37,6 +40,9 @@ class _GpsTrackingScreenState extends State<GpsTrackingScreen> {
   final _mapController = MapController();
   // Stopwatch memakai jam monotonic, jadi tetap akurat walau timer UI melambat saat layar mati
   final _stopwatch = Stopwatch();
+  Duration _carried = Duration.zero;
+  Duration get _elapsed => _carried + _stopwatch.elapsed;
+  bool _closing = false;
   final List<TrackPoint> _points = [];
 
   late SportType _type = widget.initialType;
@@ -58,11 +64,35 @@ class _GpsTrackingScreenState extends State<GpsTrackingScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final draft = widget.recovered;
+    if (draft != null) {
+      _type = draft.type;
+      _startTime = draft.startTime;
+      _distanceMeters = draft.distanceMeters;
+      _points.addAll(draft.points);
+      _carried = Duration(seconds: draft.movingSeconds);
+      if (_points.isNotEmpty) {
+        final last = _points.last;
+        _segment = last.segment;
+        _current = LatLng(last.lat, last.lng);
+        final pointTime = Duration(milliseconds: (last.t * 1000).ceil());
+        if (pointTime > _carried) _carried = pointTime;
+      }
+      _announcer = KmAnnouncer.fromActivity(draft);
+      _state = _RecordState.paused;
+    }
     _initLocation();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) unawaited(_checkpoint());
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _positionSub?.cancel();
     _ticker?.cancel();
     VoiceCoach.instance.stop();
@@ -92,6 +122,7 @@ class _GpsTrackingScreenState extends State<GpsTrackingScreen> {
         if (mounted) setState(() => _error = _readError);
       },
     );
+    if (widget.recovered != null && !_closing && _state == _RecordState.paused && _ticker == null) _resume();
   }
 
   LocationSettings _locationSettings() {
@@ -129,7 +160,7 @@ class _GpsTrackingScreenState extends State<GpsTrackingScreen> {
       _accuracy = position.accuracy;
       if (_state == _RecordState.recording && position.accuracy <= _maxAccuracyMeters) {
         // Jarak hanya dihitung dalam satu segmen, jadi perpindahan saat dijeda tidak ikut terhitung
-        final now = _stopwatch.elapsedMilliseconds / 1000;
+        final now = _elapsed.inMilliseconds / 1000;
         if (_points.isNotEmpty && _points.last.segment == _segment) {
           final last = _points.last;
           final before = _distanceMeters;
@@ -164,47 +195,83 @@ class _GpsTrackingScreenState extends State<GpsTrackingScreen> {
     _announcer = KmAnnouncer(_type);
     _startTime = DateTime.now();
     _stopwatch.start();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+    _tick();
     setState(() => _state = _RecordState.recording);
+    unawaited(_checkpoint());
     final (title, body) = _notificationText();
-    RecordingNotification.start(title: title, body: body, elapsed: _stopwatch.elapsed);
+    RecordingNotification.start(title: title, body: body, elapsed: _elapsed);
+  }
+
+  void _tick() {
+    _ticker ??= Timer.periodic(const Duration(seconds: 1), (timer) {
+      setState(() {});
+      if (timer.tick % 5 == 0 && _state == _RecordState.recording) unawaited(_checkpoint());
+    });
+  }
+
+  Future<void> _checkpoint() async {
+    if (_closing || _startTime == null) return;
+    try {
+      await RecordingDraft.save(widget.uid, _draft());
+    } catch (_) {
+      if (mounted && !_closing) setState(() => _error = 'Penyimpanan draf gagal. Periksa ruang penyimpanan HP.');
+    }
   }
 
   void _pause() {
     _stopwatch.stop();
     setState(() => _state = _RecordState.paused);
+    unawaited(_checkpoint());
     _updateNotification();
   }
 
   void _resume() {
+    if (_closing) return;
+    final needsService = _ticker == null;
+    _tick();
     _stopwatch.start();
     _segment++;
     setState(() => _state = _RecordState.recording);
-    _updateNotification();
+    if (needsService) {
+      final (title, body) = _notificationText();
+      RecordingNotification.start(title: title, body: body, elapsed: _elapsed);
+    } else {
+      _updateNotification();
+    }
+    unawaited(_checkpoint());
   }
 
-  void _finish() {
+  Future<void> _finish() async {
+    if (_closing) return;
+    await _checkpoint();
+    if (!mounted || _closing) return;
+    _closing = true;
     _stopwatch.stop();
     _ticker?.cancel();
     _positionSub?.cancel();
     _positionSub = null;
     RecordingNotification.stop();
 
+    final draft = _draft();
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => SaveActivityScreen(uid: widget.uid, draft: draft)));
+    if (mounted) Navigator.of(context).removeRoute(ModalRoute.of(context)!);
+  }
+
+  Activity _draft() {
     final start = _startTime!;
-    final draft = Activity(
+    return Activity(
       id: start.millisecondsSinceEpoch.toString(),
       type: _type,
       title: defaultTitle(_type, start),
       startTime: start,
-      movingSeconds: _stopwatch.elapsed.inSeconds,
+      movingSeconds: _elapsed.inSeconds,
       distanceMeters: _distanceMeters,
       points: List.of(_points),
     );
-    Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => SaveActivityScreen(draft: draft)));
   }
 
   String get _paceText {
-    final seconds = _stopwatch.elapsed.inSeconds;
+    final seconds = _elapsed.inSeconds;
     final km = _distanceMeters / 1000;
     return _type.showsSpeed
         ? formatSpeed(seconds == 0 ? 0 : km / (seconds / 3600))
@@ -212,11 +279,11 @@ class _GpsTrackingScreenState extends State<GpsTrackingScreen> {
   }
 
   int get _kcal => _type.caloriesFor(
-      meters: _distanceMeters, seconds: _stopwatch.elapsed.inSeconds, weightKg: ProfileService.instance.weightKg);
+      meters: _distanceMeters, seconds: _elapsed.inSeconds, weightKg: ProfileService.instance.weightKg);
 
   (String, String) _notificationText() {
     final title = _state == _RecordState.paused
-        ? "${_type.label} · Dijeda ${formatDuration(_stopwatch.elapsed.inSeconds)}"
+        ? "${_type.label} · Dijeda ${formatDuration(_elapsed.inSeconds)}"
         : "${_type.label} · Merekam";
     final pace = _type.showsSpeed ? "$_paceText km/j" : "Pace $_paceText /km";
     return (title, "${formatKm(_distanceMeters)} km · $pace · $_kcal kcal");
@@ -229,7 +296,7 @@ class _GpsTrackingScreenState extends State<GpsTrackingScreen> {
       title: title,
       body: body,
       running: _state == _RecordState.recording,
-      elapsed: _stopwatch.elapsed,
+      elapsed: _elapsed,
     );
   }
 
@@ -241,7 +308,16 @@ class _GpsTrackingScreenState extends State<GpsTrackingScreen> {
       confirmLabel: "Buang",
       icon: Icons.delete_outline,
     );
-    if (discard && mounted) Navigator.pop(context);
+    if (discard && mounted) {
+      _closing = true;
+      try {
+        await RecordingDraft.remove(widget.uid, _draft().id);
+        if (mounted) Navigator.pop(context);
+      } catch (_) {
+        _closing = false;
+        if (mounted) showErrorMessage(context, 'Draf gagal dihapus. Coba lagi.');
+      }
+    }
   }
 
   void _pickSport() {
@@ -465,7 +541,7 @@ class _GpsTrackingScreenState extends State<GpsTrackingScreen> {
   }
 
   Widget _buildStatsPanel(ColorScheme scheme) {
-    final seconds = _stopwatch.elapsed.inSeconds;
+    final seconds = _elapsed.inSeconds;
     final paceStat = _buildMiniStat(_paceText, _type.showsSpeed ? "km/j" : "Pace /km");
 
     return Container(

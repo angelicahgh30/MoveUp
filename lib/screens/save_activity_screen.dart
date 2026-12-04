@@ -7,12 +7,14 @@ import 'package:moveup/utils/format.dart';
 import 'package:moveup/widgets.dart';
 import 'package:moveup/widgets/route_map.dart';
 import 'package:moveup/services/photo_store.dart';
+import 'package:moveup/services/recording_draft.dart';
 import 'package:moveup/widgets/activity_media.dart';
 
 // Layar setelah menekan "Selesai": beri judul dan deskripsi sebelum disimpan
 class SaveActivityScreen extends StatefulWidget {
-  const SaveActivityScreen({super.key, required this.draft});
+  const SaveActivityScreen({super.key, required this.uid, required this.draft});
 
+  final String uid;
   final Activity draft;
 
   @override
@@ -60,11 +62,18 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
     );
     final messenger = ScaffoldMessenger.of(context);
     try {
+      if (ActivityStore.instance.owner != widget.uid) throw StateError('Akun latihan telah berubah.');
       await ActivityStore.instance.add(activity);
     } catch (_) {
       if (mounted) setState(() => _saving = false);
       messenger.error("Aktivitas gagal disimpan. Coba lagi.");
       return;
+    }
+    try {
+      await RecordingDraft.remove(widget.uid, d.id);
+    } catch (error) {
+      // Beranda mengenali ID yang sudah tersimpan dan membersihkan draf saat dibuka lagi.
+      debugPrint('Pembersihan draf tertunda: $error');
     }
     if (!mounted) return;
     messenger.success("Aktivitas \"${activity.title}\" disimpan");
@@ -80,6 +89,12 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
       icon: Icons.delete_outline,
     );
     if (!discard || !mounted) return;
+    try {
+      await RecordingDraft.remove(widget.uid, widget.draft.id);
+    } catch (_) {
+      if (mounted) showErrorMessage(context, 'Draf gagal dihapus. Coba lagi.');
+      return;
+    }
     await PhotoStore.deleteAll(_photos);
     if (mounted) Navigator.pop(context);
   }

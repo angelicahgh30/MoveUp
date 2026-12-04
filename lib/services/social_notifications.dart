@@ -90,23 +90,44 @@ class SocialNotifications {
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   static final plugin = FlutterLocalNotificationsPlugin();
   static Future<void>? _init;
+  static Future<bool?>? _permission;
   static final tapped = ValueNotifier<SocialAlert?>(null);
+  static final workoutTap = ValueNotifier<String?>(null);
   static const task = 'moveup-social-notifications';
 
   static Future<void> initializePlugin() => _init ??= plugin
       .initialize(
-        settings: const InitializationSettings(
-          android: AndroidInitializationSettings('ic_stat_run'),
+        settings: InitializationSettings(
+          android: const AndroidInitializationSettings('ic_stat_run'),
+          iOS: DarwinInitializationSettings(
+            requestAlertPermission: false, requestSoundPermission: false, requestBadgePermission: false,
+            notificationCategories: [
+              DarwinNotificationCategory('workout', actions: [
+                DarwinNotificationAction.plain('start', 'Mulai latihan',
+                    options: {DarwinNotificationActionOption.foreground}),
+              ]),
+            ],
+          ),
         ),
-        onDidReceiveNotificationResponse: (response) =>
-            tapped.value = SocialAlert.parse(response.payload),
+        onDidReceiveNotificationResponse: (response) => handlePayload(response.payload),
       )
       .then((_) {});
+
+  static void handlePayload(String? payload) {
+    if (payload?.startsWith('workout:') == true) {
+      workoutTap.value = payload;
+    } else {
+      tapped.value = SocialAlert.parse(payload);
+    }
+  }
 
   static AndroidFlutterLocalNotificationsPlugin get platform => plugin
       .resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin
       >()!;
+
+  static Future<bool?> requestPermission() => _permission ??=
+      platform.requestNotificationsPermission().whenComplete(() => _permission = null);
 
   static Future<Database> get database => openDatabase(
     'social_notifications.db',

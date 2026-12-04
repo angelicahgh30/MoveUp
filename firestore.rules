@@ -20,6 +20,13 @@ service cloud.firestore {
       allow read, delete: if isOwner(uid);
       allow create, update: if isOwner(uid) && validProfile(request.resource.data);
 
+      match /{kind}/{itemId} {
+        allow read, write: if isOwner(uid) && kind in ['activities', 'goals', 'reminders'];
+        match /parts/{partId} {
+          allow read, write: if isOwner(uid) && kind in ['activities', 'goals', 'reminders'];
+        }
+      }
+
       match /chatReads/{chatId} {
         allow read: if isOwner(uid);
         allow create, update: if isOwner(uid) && isMember(chatId)
@@ -170,7 +177,8 @@ service cloud.firestore {
 
     function validProfile(data) {
       return data.keys().hasOnly(['name', 'email', 'gender', 'birthDate', 'weightKg', 'heightCm',
-                                  'level', 'favoriteSports', 'createdAt', 'updatedAt'])
+                                  'level', 'favoriteSports', 'createdAt', 'updatedAt', 'firstGoalPending'])
+        && (!('firstGoalPending' in data) || data.firstGoalPending is bool)
         && data.name is string && data.name.size() >= 3 && data.name.size() <= 50
         && data.email == request.auth.token.email
         && data.gender in ['male', 'female']

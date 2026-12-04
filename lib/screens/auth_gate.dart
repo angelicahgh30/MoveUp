@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:moveup/models/user_profile.dart';
 import 'package:moveup/screens/complete_profile_screen.dart';
 import 'package:moveup/screens/main_screen.dart';
+import 'package:moveup/screens/first_goal_screen.dart';
+import 'package:moveup/services/workout_cloud.dart';
+import 'package:moveup/services/workout_reminders.dart';
 import 'package:moveup/screens/splash_screen.dart';
 import 'package:moveup/screens/verify_email_screen.dart';
 import 'package:moveup/services/activity_store.dart';
@@ -25,6 +28,7 @@ class _AuthGateState extends State<AuthGate> {
   late final _users = AuthService.userChanges;
   Future<UserProfile?>? _profileFuture;
   String? _loadedUid;
+  bool _clearedSignedOutSchedules = false;
 
   Future<UserProfile?> _loadFor(User user) {
     if (_loadedUid != user.uid || _profileFuture == null) {
@@ -44,10 +48,15 @@ class _AuthGateState extends State<AuthGate> {
         if (snapshot.connectionState == ConnectionState.waiting) return const _Loading();
         final user = snapshot.data;
         if (user == null) {
+          if (!_clearedSignedOutSchedules) {
+            _clearedSignedOutSchedules = true;
+            WorkoutReminders.refresh(null, []);
+          }
           _loadedUid = null;
           _profileFuture = null;
           return const SplashScreen();
         }
+        _clearedSignedOutSchedules = false;
         // currentUser dibaca ulang karena reload() memperbarui status verifikasi
         if (!(AuthService.currentUser?.emailVerified ?? user.emailVerified)) {
           return VerifyEmailScreen(onVerified: () => setState(() {}));
@@ -79,24 +88,68 @@ class _RegisteredHome extends StatefulWidget {
   State<_RegisteredHome> createState() => _RegisteredHomeState();
 }
 
-class _RegisteredHomeState extends State<_RegisteredHome> {
-  late final Future<void> _activities;
+class _RegisteredHomeState extends State<_RegisteredHome> with WidgetsBindingObserver {
+  late Future<void> _loaded;
 
   @override
   void initState() {
     super.initState();
-    _activities = ActivityStore.instance.loadFor(widget.uid);
-    GoalStore.instance.loadFor(widget.uid);
-    ReminderStore.instance.loadFor(widget.uid);
+    WidgetsBinding.instance.addObserver(this);
+    _loaded = _load();
+  }
+
+  Future<void> _load() async {
+    final uid = widget.uid;
+    await Future.wait([
+      ActivityStore.instance.loadFor(uid, cloud: FirestoreWorkouts(uid, 'activities')),
+      GoalStore.instance.loadFor(uid, cloud: FirestoreWorkouts(uid, 'goals')),
+      ReminderStore.instance.loadFor(uid, cloud: FirestoreWorkouts(uid, 'reminders')),
+    ]);
+    if (!mounted) return;
+    ReminderStore.instance.addListener(_refresh);
+    _refresh();
+  }
+
+  void _refresh() {
+    if (ReminderStore.instance.owner == widget.uid) {
+      WorkoutReminders.refresh(widget.uid, ReminderStore.instance.reminders);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    ReminderStore.instance.removeListener(_refresh);
+    // Token dicabut atau akun diganti di luar tombol Keluar.
+    if (AuthService.currentUser?.uid != widget.uid) {
+      final uid = widget.uid;
+      Future.microtask(() {
+        if (ActivityStore.instance.owner == uid) ActivityStore.instance.clear();
+        if (GoalStore.instance.owner == uid) GoalStore.instance.clear();
+        if (ReminderStore.instance.owner == uid) ReminderStore.instance.clear();
+      });
+    }
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => FutureBuilder<void>(
-    future: _activities,
-    builder: (context, snapshot) =>
-        snapshot.connectionState == ConnectionState.done
-            ? SocialNotificationListener(uid: widget.uid, child: const MainScreen())
-            : const _Loading(),
+    future: _loaded,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) return const _Loading();
+      if (snapshot.hasError) {
+        return _LoadError(onRetry: () => setState(() => _loaded = _load()), message: 'Data latihan gagal dibuka.');
+      }
+      if (ProfileService.instance.firstGoalPending) {
+        return FirstGoalScreen(onFinished: () => ProfileService.instance.finishFirstGoal(widget.uid));
+      }
+      return SocialNotificationListener(uid: widget.uid, child: MainScreen(uid: widget.uid));
+    },
   );
 }
 
@@ -108,8 +161,9 @@ class _Loading extends StatelessWidget {
 }
 
 class _LoadError extends StatelessWidget {
-  const _LoadError({required this.onRetry});
+  const _LoadError({required this.onRetry, this.message = 'Gagal memuat profil. Periksa koneksi internet Anda.'});
 
+  final String message;
   final VoidCallback onRetry;
 
   @override
@@ -123,7 +177,7 @@ class _LoadError extends StatelessWidget {
             children: [
               const Icon(Icons.cloud_off, size: 48),
               const SizedBox(height: 16),
-              const Text("Gagal memuat profil. Periksa koneksi internet Anda.", textAlign: TextAlign.center),
+              Text(message, textAlign: TextAlign.center),
               const SizedBox(height: 16),
               ElevatedButton(onPressed: onRetry, child: const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 24),

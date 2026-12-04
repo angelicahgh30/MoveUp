@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:moveup/models/activity.dart';
 import 'package:moveup/services/activity_store.dart';
 import 'package:moveup/services/goal_store.dart';
+import 'package:moveup/services/json_list_store.dart';
 import 'package:moveup/services/reminder_store.dart';
 import 'package:moveup/services/settings_service.dart';
 import 'package:moveup/theme.dart';
@@ -94,6 +95,7 @@ class SettingsScreen extends StatelessWidget {
             Card(
               child: Column(
                 children: [
+                  _syncStatus(),
                   _countRow(Icons.directions_run, "Aktivitas", ActivityStore.instance.activities.length),
                   _countRow(Icons.track_changes, "Target", GoalStore.instance.goals.length),
                   _countRow(Icons.notifications_none, "Pengingat", ReminderStore.instance.reminders.length),
@@ -113,7 +115,7 @@ class SettingsScreen extends StatelessWidget {
               contentPadding: EdgeInsets.zero,
               leading: Icon(Icons.delete_sweep_outlined, color: scheme.error),
               title: Text("Hapus semua data", style: TextStyle(color: scheme.error)),
-              subtitle: const Text("Aktivitas, target, dan pengingat di perangkat ini"),
+              subtitle: const Text("Aktivitas, target, dan pengingat di semua perangkat akun ini"),
               onTap: () => _clearAll(context),
             ),
             const SizedBox(height: 32),
@@ -133,6 +135,19 @@ class SettingsScreen extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _syncStatus() {
+    final stores = <JsonListStore<Object>>[ActivityStore.instance, GoalStore.instance, ReminderStore.instance];
+    final pending = stores.fold(0, (total, store) => total + store.pendingCount);
+    final failed = stores.any((s) => s.syncFailed);
+    return ListTile(
+      leading: Icon(failed ? Icons.cloud_off_outlined : Icons.cloud_sync_outlined),
+      title: const Text('Sinkronisasi akun'),
+      subtitle: Text(failed ? 'Koneksi ke penyimpanan akun tertunda. MoveUp akan mencoba lagi.'
+          : pending > 0 ? '$pending perubahan menunggu sinkronisasi.'
+          : 'Semua perubahan lokal sudah dikirim.'),
     );
   }
 

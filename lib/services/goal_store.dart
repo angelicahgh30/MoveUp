@@ -23,7 +23,10 @@ class GoalStore extends JsonListStore<Goal> {
   Goal decode(Map<String, dynamic> json) => Goal.fromJson(json);
 
   @override
-  List<Goal> seed() => SampleData.goals(DateTime.now());
+  List<Goal> seed() => [];
+
+  @override
+  Future<void> resetToSample() => replaceAll(SampleData.goals(DateTime.now()));
 
   // Pengingat yang terhubung tetap ada, hanya relasinya ke target dilepas
   @override

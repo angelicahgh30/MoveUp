@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:moveup/screens/chat_room_screen.dart';
 import 'package:moveup/screens/friends_screen.dart';
 import 'package:moveup/services/social_notifications.dart';
@@ -43,6 +44,20 @@ class _SocialNotificationListenerState
   Future<void> _start() async {
     final start = DateTime.now().microsecondsSinceEpoch;
     try {
+      // Ketukan saat cold start juga harus diproses saat layanan sosial offline.
+      if (SocialNotifications.android || (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS)) {
+        await SocialNotifications.initializePlugin();
+        if (!_active) return;
+        if (!_launchChecked) {
+          final launch = await SocialNotifications.plugin.getNotificationAppLaunchDetails();
+          if (!_active) return;
+          _launchChecked = true;
+          if (launch?.didNotificationLaunchApp == true) {
+            SocialNotifications.handlePayload(launch?.notificationResponse?.payload);
+          }
+        }
+        _handleTap();
+      }
       for (final event in SocialEvent.values) {
         final since = SocialNotifications.android
             ? await SocialNotifications.cursor(widget.uid, event, start)
@@ -70,21 +85,7 @@ class _SocialNotificationListenerState
         );
       }
       if (!SocialNotifications.android) return;
-      await SocialNotifications.initializePlugin();
-      if (!_active) return;
-      if (!_launchChecked) {
-        final launch = await SocialNotifications.plugin
-            .getNotificationAppLaunchDetails();
-        if (!_active) return;
-        _launchChecked = true;
-        if (launch?.didNotificationLaunchApp == true) {
-          SocialNotifications.tapped.value = SocialAlert.parse(
-            launch?.notificationResponse?.payload,
-          );
-        }
-      }
-      _handleTap();
-      await SocialNotifications.platform.requestNotificationsPermission();
+      await SocialNotifications.requestPermission();
       if (_active) await SocialNotifications.schedule(widget.uid);
     } catch (e) {
       debugPrint('Gagal memulai notifikasi: $e');

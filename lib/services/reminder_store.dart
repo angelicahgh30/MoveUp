@@ -23,7 +23,10 @@ class ReminderStore extends JsonListStore<Reminder> {
   Reminder decode(Map<String, dynamic> json) => Reminder.fromJson(json);
 
   @override
-  List<Reminder> seed() => SampleData.reminders();
+  List<Reminder> seed() => [];
+
+  @override
+  Future<void> resetToSample() => replaceAll(SampleData.reminders());
 
   List<Reminder> forGoal(String goalId) => reminders.where((r) => r.goalId == goalId).toList();
 

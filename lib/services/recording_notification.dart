@@ -25,7 +25,7 @@ class RecordingNotification {
     if (!supported) return;
     await _init();
     // Android 13+ meminta izin notifikasi. Kalau ditolak, service tetap jalan tapi notifikasinya tersembunyi
-    await _android?.requestNotificationsPermission();
+    await SocialNotifications.requestPermission();
     await _android?.startForegroundService(
       id: _id,
       title: title,

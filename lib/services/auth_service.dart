@@ -7,6 +7,7 @@ import 'package:moveup/services/goal_store.dart';
 import 'package:moveup/services/profile_service.dart';
 import 'package:moveup/services/reminder_store.dart';
 import 'package:moveup/services/social_notifications.dart';
+import 'package:moveup/services/workout_reminders.dart';
 
 // Pesan error yang ramah pengguna untuk dilempar ke UI
 class AuthFailure implements Exception {
@@ -98,6 +99,7 @@ class AuthService {
     final uid = currentUser?.uid;
     await _auth.signOut();
     if (uid != null) {
+      await WorkoutReminders.refresh(null, []);
       try {
         await SocialNotifications.clearAccount(uid);
       } catch (e) {

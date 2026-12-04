@@ -25,9 +25,22 @@ class PhotoStore {
   // null kalau folder belum siap atau file sudah tidak ada
   static File? fileOf(String name) {
     final dir = _dir;
-    if (dir == null) return null;
+    if (dir == null || !_validName(name)) return null;
     final file = File('${dir.path}/$name');
     return file.existsSync() ? file : null;
+  }
+
+  static bool _validName(String name) => RegExp(r'^img_[0-9]+\.[a-zA-Z0-9]+$').hasMatch(name);
+
+  static Future<void> restore(String name, Uint8List bytes) async {
+    if (!_validName(name)) throw const FormatException('Nama foto tidak valid');
+    final dir = _dir;
+    if (dir == null) throw StateError('Folder foto belum siap');
+    final target = File('${dir.path}/$name');
+    if (await target.exists()) return;
+    final temp = File('${target.path}.part');
+    await temp.writeAsBytes(bytes, flush: true);
+    await temp.rename(target.path);
   }
 
   static final _picker = ImagePicker();

@@ -1,4 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:moveup/models/activity.dart';
+import 'package:moveup/screens/save_activity_screen.dart';
+import 'package:moveup/services/activity_store.dart';
+import 'package:moveup/services/recording_draft.dart';
+import 'package:moveup/services/reminder_store.dart';
+import 'package:moveup/services/social_notifications.dart';
+import 'package:moveup/services/workout_reminders.dart';
+import 'package:moveup/utils/format.dart';
+import 'package:moveup/widgets.dart';
 import 'package:moveup/theme.dart';
 import 'package:moveup/screens/dashboard_screen.dart';
 import 'package:moveup/screens/gps_tracking_screen.dart';
@@ -7,7 +16,8 @@ import 'package:moveup/screens/statistics_screen.dart';
 import 'package:moveup/screens/profile_screen.dart';
 
 class MainScreen extends StatefulWidget {
-  const MainScreen({super.key});
+  const MainScreen({super.key, required this.uid});
+  final String uid;
 
   @override
   State<MainScreen> createState() => _MainScreenState();
@@ -15,6 +25,35 @@ class MainScreen extends StatefulWidget {
 
 class _MainScreenState extends State<MainScreen> {
   int _currentIndex = 0;
+  bool _opening = false;
+
+  @override
+  void initState() {
+    super.initState();
+    SocialNotifications.workoutTap.addListener(_onReminder);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!_onReminder()) _openRecorder(recoverOnly: true);
+    });
+  }
+
+  @override
+  void dispose() {
+    SocialNotifications.workoutTap.removeListener(_onReminder);
+    super.dispose();
+  }
+
+  bool _onReminder() {
+    final payload = SocialNotifications.workoutTap.value;
+    if (payload == null || _opening) return false;
+    SocialNotifications.workoutTap.value = null;
+    final fields = WorkoutReminders.parse(payload);
+    if (fields == null || fields[0] != widget.uid) return false;
+    final reminder = ReminderStore.instance.byId(fields[1] as String);
+    if (reminder == null || !reminder.enabled) return false;
+    _openRecorder(sport: reminder.sportType);
+    return true;
+  }
 
   final List<Widget> _screens = const [
     DashboardScreen(),
@@ -24,8 +63,47 @@ class _MainScreenState extends State<MainScreen> {
     ProfileScreen(),
   ];
 
-  void _openRecorder() {
-    Navigator.push(context, MaterialPageRoute(builder: (_) => const GpsTrackingScreen()));
+  Future<void> _openRecorder({bool recoverOnly = false, SportType sport = SportType.run}) async {
+    if (_opening) return;
+    _opening = true;
+    var opened = false;
+    try {
+      final uid = widget.uid;
+      var draft = await RecordingDraft.load(uid);
+      if (!mounted) return;
+      if (draft != null && ActivityStore.instance.byId(draft.id) != null) {
+        await RecordingDraft.remove(uid, draft.id);
+        draft = null;
+      }
+      if (!mounted || (draft == null && recoverOnly)) return;
+      Widget screen;
+      if (draft != null) {
+        final choice = await showDialog<String>(
+          context: context, builder: (context) => AlertDialog(
+            title: const Text('Latihan belum disimpan'),
+            content: Text('${draft!.type.label} · ${formatKm(draft.distanceMeters)} km · ${formatDuration(draft.movingSeconds)}'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context), child: const Text('Nanti')),
+              TextButton(onPressed: () => Navigator.pop(context, 'save'), child: const Text('Simpan sampai titik terakhir')),
+              FilledButton(onPressed: () => Navigator.pop(context, 'resume'), child: const Text('Lanjutkan latihan')),
+            ],
+          ),
+        );
+        if (!mounted || choice == null) return;
+        screen = choice == 'save' ? SaveActivityScreen(uid: uid, draft: draft)
+            : GpsTrackingScreen(uid: uid, recovered: draft);
+      } else {
+        screen = GpsTrackingScreen(uid: uid, initialType: sport);
+      }
+      opened = true;
+      await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
+    } catch (_) {
+      if (mounted) showErrorMessage(context, 'Rekaman terakhir gagal dibuka. Coba lagi.');
+    } finally {
+      _opening = false;
+      if (opened) SocialNotifications.workoutTap.value = null;
+      if (mounted && !opened) _onReminder();
+    }
   }
 
   void _select(int index) {

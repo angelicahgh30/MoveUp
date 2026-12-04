@@ -3,6 +3,7 @@ import 'package:moveup/models/reminder.dart';
 import 'package:moveup/screens/reminder_form_screen.dart';
 import 'package:moveup/services/goal_store.dart';
 import 'package:moveup/services/reminder_store.dart';
+import 'package:moveup/services/workout_reminders.dart';
 import 'package:moveup/utils/format.dart';
 import 'package:moveup/widgets.dart';
 
@@ -39,6 +40,11 @@ class ReminderScreen extends StatelessWidget {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              ValueListenableBuilder<String?>(
+                valueListenable: WorkoutReminders.notice,
+                builder: (_, message, _) => message == null ? const SizedBox.shrink() :
+                    ListTile(leading: const Icon(Icons.notifications_outlined), title: Text(message)),
+              ),
               Expanded(
                 child: reminders.isEmpty
                     ? const EmptyStateWidget(

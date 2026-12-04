@@ -7,6 +7,16 @@ import 'package:moveup/models/activity.dart';
 class KmAnnouncer {
   KmAnnouncer(this.type);
 
+  factory KmAnnouncer.fromActivity(Activity activity) {
+    final announcer = KmAnnouncer(activity.type);
+    for (final split in activity.splits.where((s) => s.distanceMeters >= 1000)) {
+      announcer._lastKm = split.index;
+      announcer._lastKmSeconds += split.seconds;
+      announcer._previousSplit = split.seconds;
+    }
+    return announcer;
+  }
+
   final SportType type;
 
   int _lastKm = 0;
