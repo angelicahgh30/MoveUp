@@ -25,13 +25,18 @@ class _AddActivityScreenState extends State<AddActivityScreen> {
   late final Activity? _initial = widget.activity;
   late final _titleCtrl = TextEditingController(text: _initial?.title);
   late final _descCtrl = TextEditingController(text: _initial?.description);
-  late final _hoursCtrl = TextEditingController(text: _initial == null ? '' : '${_initial.movingSeconds ~/ 3600}');
-  late final _minutesCtrl = TextEditingController(
-    text: _initial == null ? '' : '${(_initial.movingSeconds % 3600 / 60).round()}',
-  );
-  late final _distanceCtrl = TextEditingController(
-    text: _initial == null || _initial.distanceMeters == 0 ? '' : formatKm(_initial.distanceMeters),
-  );
+  String get _initialHours =>
+      _initial == null ? '' : '${_initial.movingSeconds ~/ 3600}';
+  String get _initialMinutes =>
+      _initial == null ? '' : '${_initial.movingSeconds ~/ 60 % 60}';
+  String get _initialDistance =>
+      _initial == null || _initial.distanceMeters == 0
+          ? ''
+          : formatKm(_initial.distanceMeters);
+
+  late final _hoursCtrl = TextEditingController(text: _initialHours);
+  late final _minutesCtrl = TextEditingController(text: _initialMinutes);
+  late final _distanceCtrl = TextEditingController(text: _initialDistance);
 
   // Urutan fokus saat menekan "berikutnya" di keyboard: jam → menit → jarak → catatan
   final _hoursFocus = FocusNode();
@@ -54,7 +59,23 @@ class _AddActivityScreenState extends State<AddActivityScreen> {
   // Durasi dan jarak rekaman GPS berasal dari rute, jadi tidak boleh diubah manual
   bool get _fromGps => _initial?.points.isNotEmpty ?? false;
 
-  DateTime get _start => DateTime(_date.year, _date.month, _date.day, _time.hour, _time.minute);
+  DateTime get _start {
+    final initialStart = _initial?.startTime;
+    if (initialStart != null &&
+        DateUtils.isSameDay(_date, initialStart) &&
+        _time == TimeOfDay.fromDateTime(initialStart)) {
+      return initialStart;
+    }
+    return DateTime(_date.year, _date.month, _date.day, _time.hour, _time.minute);
+  }
+
+  bool get _keepDuration => _initial != null &&
+      (_fromGps ||
+          (_hoursCtrl.text.trim() == _initialHours &&
+              _minutesCtrl.text.trim() == _initialMinutes));
+
+  bool get _keepDistance => _initial != null &&
+      (_fromGps || _distanceCtrl.text.trim() == _initialDistance);
 
   int get _seconds =>
       (int.tryParse(_hoursCtrl.text.trim()) ?? 0) * 3600 + (int.tryParse(_minutesCtrl.text.trim()) ?? 0) * 60;
@@ -82,8 +103,10 @@ class _AddActivityScreenState extends State<AddActivityScreen> {
       title: title.isEmpty ? defaultTitle(_type, _start) : title,
       description: _descCtrl.text.trim(),
       startTime: _start,
-      movingSeconds: _fromGps ? _initial!.movingSeconds : _seconds,
-      distanceMeters: _fromGps ? _initial!.distanceMeters : (Validators.parseNumber(_distanceCtrl.text) ?? 0) * 1000,
+      movingSeconds: _keepDuration ? _initial!.movingSeconds : _seconds,
+      distanceMeters: _keepDistance
+          ? _initial!.distanceMeters
+          : (Validators.parseNumber(_distanceCtrl.text) ?? 0) * 1000,
       points: _initial?.points ?? const [],
       photos: _photos,
     );
@@ -200,7 +223,7 @@ class _AddActivityScreenState extends State<AddActivityScreen> {
                       enabled: !_fromGps,
                       keyboardType: TextInputType.number,
                       inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(2)],
-                      validator: Validators.wholeNumber(label: "Jam", max: 23),
+                      validator: _keepDuration ? null : Validators.wholeNumber(label: "Jam", max: 23),
                     ),
                   ),
                   const SizedBox(width: AppSpacing.md),
@@ -215,8 +238,9 @@ class _AddActivityScreenState extends State<AddActivityScreen> {
                       keyboardType: TextInputType.number,
                       inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(2)],
                       validator: (v) {
+                        if (_keepDuration) return null;
                         final error = Validators.wholeNumber(label: "Menit", max: 59)(v);
-                        if (error != null || _fromGps) return error;
+                        if (error != null) return error;
                         return _seconds <= 0 ? "Isi durasi minimal 1 menit" : null;
                       },
                     ),
@@ -235,7 +259,7 @@ class _AddActivityScreenState extends State<AddActivityScreen> {
                 enabled: !_fromGps,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
-                validator: _fromGps
+                validator: _keepDistance
                     ? null
                     : Validators.positiveNumber(label: "Jarak", max: 500, unit: "km", required: false),
               ),

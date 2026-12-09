@@ -1,9 +1,15 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:moveup/theme.dart';
 import 'package:moveup/models/activity.dart';
 import 'package:moveup/screens/add_activity_screen.dart';
 import 'package:moveup/screens/goal_detail_screen.dart';
+import 'package:moveup/services/activity_export.dart';
 import 'package:moveup/services/activity_store.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:moveup/services/activity_post_service.dart';
 import 'package:moveup/services/goal_store.dart';
 import 'package:moveup/services/profile_service.dart';
@@ -18,6 +24,40 @@ class ActivityDetailScreen extends StatelessWidget {
   const ActivityDetailScreen({super.key, required this.activity});
 
   final Activity activity;
+
+  Future<void> _export(
+    BuildContext context,
+    Activity activity,
+    ActivityExportFormat format,
+  ) async {
+    try {
+      final data = utf8.encode(format.encode(activity));
+      final name = 'moveup-${activity.startTime.millisecondsSinceEpoch}.${format.name}';
+      if (Platform.isLinux) {
+        final downloads = await getDownloadsDirectory();
+        if (downloads == null) throw StateError('Folder unduhan tidak tersedia.');
+        final directory = await downloads.create(recursive: true);
+        final file = File('${directory.path}/${DateTime.now().microsecondsSinceEpoch}-$name');
+        await file.writeAsBytes(data);
+        if (context.mounted) showSuccessMessage(context, 'File disimpan di folder unduhan.');
+        return;
+      }
+
+      final box = context.findRenderObject() as RenderBox?;
+      final origin = box != null && box.hasSize
+          ? box.localToGlobal(Offset.zero) & box.size
+          : null;
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile.fromData(data, mimeType: format.mimeType)],
+          fileNameOverrides: [name],
+          sharePositionOrigin: origin,
+        ),
+      );
+    } catch (_) {
+      if (context.mounted) showErrorMessage(context, 'Gagal mengekspor aktivitas.');
+    }
+  }
 
   Future<void> _publish(BuildContext context, Activity activity) async {
     final profile = ProfileService.instance.profile;
@@ -89,6 +129,22 @@ class ActivityDetailScreen extends StatelessWidget {
         backgroundColor: Colors.transparent,
         elevation: 0,
         actions: [
+          PopupMenuButton<ActivityExportFormat>(
+            tooltip: "Ekspor aktivitas",
+            icon: const Icon(Icons.file_download_outlined),
+            onSelected: (format) => _export(context, activity, format),
+            itemBuilder: (_) => [
+              const PopupMenuItem(
+                value: ActivityExportFormat.csv,
+                child: Text("Ekspor ringkasan CSV"),
+              ),
+              if (activity.hasRoute)
+                const PopupMenuItem(
+                  value: ActivityExportFormat.gpx,
+                  child: Text("Ekspor rute GPX"),
+                ),
+            ],
+          ),
           IconButton(
             icon: const Icon(Icons.publish_outlined),
             tooltip: 'Posting ke Komunitas',

@@ -47,7 +47,7 @@ class DashboardScreen extends StatelessWidget {
               final weekStart = startOfWeek(now);
               final week = store.between(
                 weekStart,
-                weekStart.add(const Duration(days: 7)),
+                DateTime(weekStart.year, weekStart.month, weekStart.day + 7),
               );
 
               final firstName = ProfileService.instance.profile?.name
@@ -181,7 +181,7 @@ class _TrainingCoverState extends State<_TrainingCover> {
   Widget build(BuildContext context) {
     final week = widget.week.where((activity) => activity.type == selected);
     final days = week
-        .map((activity) => activity.startTime.weekday)
+        .map((activity) => activity.startTime.toLocal().weekday)
         .toSet()
         .length;
     final meters = week.fold<double>(
@@ -474,7 +474,7 @@ class _WeekSummaryCard extends StatelessWidget {
     var meters = 0.0;
     var seconds = 0;
     for (final a in week) {
-      perDay[a.startTime.weekday - 1] += a.km;
+      perDay[a.startTime.toLocal().weekday - 1] += a.km;
       meters += a.distanceMeters;
       seconds += a.movingSeconds;
     }

@@ -16,13 +16,77 @@ class HistoryScreen extends StatefulWidget {
   State<HistoryScreen> createState() => _HistoryScreenState();
 }
 
+enum _HistoryPeriod { all, lastWeek, thisMonth, custom }
+
 class _HistoryScreenState extends State<HistoryScreen> {
+  _HistoryPeriod _period = _HistoryPeriod.all;
+  DateTimeRange? _customRange;
+
+  DateTimeRange? get _dateRange {
+    final now = DateTime.now();
+    final today = DateUtils.dateOnly(now);
+    return switch (_period) {
+      _HistoryPeriod.all => null,
+      _HistoryPeriod.lastWeek => DateTimeRange(
+        start: DateUtils.addDaysToDate(today, -6),
+        end: today,
+      ),
+      _HistoryPeriod.thisMonth => DateTimeRange(
+        start: DateTime(today.year, today.month),
+        end: DateUtils.addDaysToDate(DateTime(today.year, today.month + 1), -1),
+      ),
+      _HistoryPeriod.custom => _customRange,
+    };
+  }
+
+  Future<void> _selectPeriod(_HistoryPeriod period) async {
+    if (period == _HistoryPeriod.custom) {
+      final now = DateTime.now();
+      final selected = await showDateRangePicker(
+        context: context,
+        firstDate: DateTime(1900),
+        lastDate: now,
+        initialDateRange: _customRange,
+        helpText: "Rentang tanggal aktivitas",
+      );
+      if (!mounted || selected == null) return;
+      setState(() {
+        _customRange = selected;
+        _period = period;
+      });
+      return;
+    }
+    setState(() => _period = period);
+  }
   // null berarti semua jenis olahraga
   SportType? _filter;
+  final _search = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _search.addListener(_refreshSearch);
+  }
+
+  void _refreshSearch() => setState(() {});
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final store = ActivityStore.instance;
+    final range = _dateRange;
+    final end = range == null ? null : DateUtils.addDaysToDate(range.end, 1);
+    final dateLabel = switch (_period) {
+      _HistoryPeriod.all => "Semua tanggal",
+      _HistoryPeriod.lastWeek => "7 hari terakhir",
+      _HistoryPeriod.thisMonth => "Bulan ini",
+      _HistoryPeriod.custom => "${formatDate(range!.start)} – ${formatDate(range.end)}",
+    };
 
     return SafeArea(
       child: Column(
@@ -58,14 +122,67 @@ class _HistoryScreenState extends State<HistoryScreen> {
               ],
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+            child: TextField(
+              controller: _search,
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                hintText: "Cari aktivitas",
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: _search.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: "Hapus pencarian",
+                        onPressed: _search.clear,
+                        icon: const Icon(Icons.clear),
+                      ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: PopupMenuButton<_HistoryPeriod>(
+              tooltip: "Filter tanggal",
+              onSelected: _selectPeriod,
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: _HistoryPeriod.all, child: Text("Semua tanggal")),
+                PopupMenuItem(value: _HistoryPeriod.lastWeek, child: Text("7 hari terakhir")),
+                PopupMenuItem(value: _HistoryPeriod.thisMonth, child: Text("Bulan ini")),
+                PopupMenuItem(value: _HistoryPeriod.custom, child: Text("Pilih rentang tanggal")),
+              ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(
+                  children: [
+                    const Icon(Icons.date_range_outlined, size: 20),
+                    const SizedBox(width: 8),
+                    Flexible(child: Text(dateLabel)),
+                    const Icon(Icons.arrow_drop_down),
+                  ],
+                ),
+              ),
+            ),
+          ),
           Expanded(
             child: ListenableBuilder(
               listenable: store,
               builder: (context, _) {
-                final activities = store.activities
-                    .where((a) => _filter == null || a.type == _filter)
-                    .toList();
+                final matches = store.search(_search.text, sport: _filter);
+                final activities = range == null
+                    ? matches
+                    : matches.where((activity) {
+                        final start = activity.startTime;
+                        return !start.isBefore(range.start) && start.isBefore(end!);
+                      });
                 if (activities.isEmpty) {
+                  if (_search.text.trim().isNotEmpty || range != null) {
+                    return EmptyStateWidget(
+                      title: "Aktivitas tidak ditemukan",
+                      message: "Coba kata kunci lain atau sesuaikan filter.",
+                      icon: Icons.search_off,
+                    );
+                  }
                   // Kosong karena filter berbeda dengan kosong karena belum pernah mencatat
                   if (_filter != null) {
                     return EmptyStateWidget(
@@ -116,6 +233,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     ),
                     final Activity a => _HistoryTile(
                       activity: a,
+                      onEdit: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => AddActivityScreen(activity: a),
+                        ),
+                      ),
                       onTap: () => Navigator.push(
                         context,
                         MaterialPageRoute(
@@ -137,10 +260,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
 // Satu baris riwayat: thumbnail foto atau peta rute, judul, waktu, dan statistik utama
 class _HistoryTile extends StatelessWidget {
-  const _HistoryTile({required this.activity, required this.onTap});
+  const _HistoryTile({
+    required this.activity,
+    required this.onTap,
+    required this.onEdit,
+  });
 
   final Activity activity;
   final VoidCallback onTap;
+  final VoidCallback onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -203,6 +331,11 @@ class _HistoryTile extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+          IconButton(
+            tooltip: "Edit aktivitas",
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: onEdit,
           ),
         ],
       ),

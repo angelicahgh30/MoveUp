@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:moveup/theme.dart';
 import 'package:moveup/models/activity.dart';
+import 'package:moveup/screens/activity_detail_screen.dart';
 import 'package:moveup/services/activity_store.dart';
 import 'package:moveup/utils/format.dart';
 import 'package:moveup/widgets.dart';
@@ -14,6 +15,7 @@ class StatisticsScreen extends StatefulWidget {
 
 class _StatisticsScreenState extends State<StatisticsScreen> {
   bool _monthly = false;
+  int _periodOffset = 0;
   // null berarti semua jenis olahraga
   SportType? _sport;
 
@@ -33,25 +35,51 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
           final List<String> labels;
           final int todayIndex;
           if (_monthly) {
-            from = DateTime(now.year, now.month);
-            to = DateTime(now.year, now.month + 1);
-            final days = to.difference(from).inDays;
-            labels = [for (var d = 1; d <= days; d++) d == 1 || d % 5 == 0 ? "$d" : ""];
-            todayIndex = now.day - 1;
+            from = DateTime(now.year, now.month + _periodOffset);
+            to = DateTime(from.year, from.month + 1);
+            final days = DateUtils.getDaysInMonth(from.year, from.month);
+            labels = [
+              for (var d = 1; d <= days; d++) d == 1 || d % 5 == 0 ? "$d" : "",
+            ];
+            todayIndex = _periodOffset == 0 ? now.day - 1 : -1;
           } else {
-            from = startOfWeek(now);
-            to = from.add(const Duration(days: 7));
+            from = DateTime(
+              now.year,
+              now.month,
+              now.day - now.weekday + 1 + _periodOffset * 7,
+            );
+            to = DateTime(from.year, from.month, from.day + 7);
             labels = dayInitials;
-            todayIndex = now.weekday - 1;
+            todayIndex = _periodOffset == 0 ? now.weekday - 1 : -1;
           }
+          final lastDay = DateTime(to.year, to.month, to.day - 1);
+          final periodLabel = _monthly
+              ? "${monthNames[from.month - 1]} ${from.year}"
+              : "${formatDate(from)} – ${formatDate(lastDay)}";
 
           final period = store.between(from, to).where(_matches).toList();
+          final previousStart = _monthly
+              ? DateTime(from.year, from.month - 1)
+              : DateUtils.addDaysToDate(from, -7);
+          final previousEnd = _periodOffset == 0
+              ? _previousCutoff(from, previousStart, now)
+              : from;
+          final previous = store.between(previousStart, previousEnd).where(_matches);
+          var previousCount = 0;
+          var previousMeters = 0.0;
+          var previousSeconds = 0;
+          for (final activity in previous) {
+            previousCount++;
+            previousMeters += activity.distanceMeters;
+            previousSeconds += activity.movingSeconds;
+          }
           final distance = List<double>.filled(labels.length, 0);
           final calories = List<double>.filled(labels.length, 0);
           var meters = 0.0;
           var seconds = 0;
           for (final a in period) {
-            final i = _monthly ? a.startTime.day - 1 : a.startTime.weekday - 1;
+            final localStart = a.startTime.toLocal();
+            final i = _monthly ? localStart.day - 1 : localStart.weekday - 1;
             distance[i] += a.km;
             calories[i] += a.calories;
             meters += a.distanceMeters;
@@ -63,9 +91,28 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                ScreenHeader(subtitle: _monthly ? monthNames[now.month - 1] : "Minggu ini", title: "STATISTIK"),
+                const ScreenHeader(title: "STATISTIK"),
                 const SizedBox(height: 20),
                 _buildToggle(context),
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: _monthly ? "Bulan sebelumnya" : "Minggu sebelumnya",
+                      onPressed: () => setState(() => _periodOffset--),
+                      icon: const Icon(Icons.chevron_left),
+                    ),
+                    Expanded(
+                      child: Text(periodLabel, textAlign: TextAlign.center),
+                    ),
+                    IconButton(
+                      tooltip: _monthly ? "Bulan berikutnya" : "Minggu berikutnya",
+                      onPressed: _periodOffset < 0
+                          ? () => setState(() => _periodOffset++)
+                          : null,
+                      icon: const Icon(Icons.chevron_right),
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 12),
                 _buildSportFilter(),
                 const SizedBox(height: 20),
@@ -77,6 +124,27 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                     const SizedBox(width: AppSpacing.md),
                     _buildStatItem(Icons.straighten, "Km", formatKm(meters, decimals: 1)),
                   ],
+                ),
+                const SizedBox(height: 20),
+                AppCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _monthly ? "Dibanding bulan sebelumnya" : "Dibanding minggu sebelumnya",
+                        style: AppTheme.display(20),
+                      ),
+                      Text(
+                        _periodOffset == 0
+                            ? "Dibandingkan hingga hari yang setara."
+                            : "Dibandingkan dengan periode penuh.",
+                      ),
+                      const SizedBox(height: 8),
+                      Text("Sesi  ${_change(period.length - previousCount, (n) => n.toString())}"),
+                      Text("Durasi  ${_change(seconds - previousSeconds, (n) => n < 0 ? "-${formatDurationShort(-n)}" : formatDurationShort(n))}"),
+                      Text("Jarak  ${_change(meters - previousMeters, (n) => '${formatKm(n)} km')}"),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 20),
                 _buildChartCard("Jarak", "km", distance, labels, todayIndex),
@@ -94,12 +162,29 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     );
   }
 
+  DateTime _previousCutoff(DateTime from, DateTime previousStart, DateTime now) {
+    final elapsedDays = _monthly ? now.day : now.weekday;
+    final cutoff = DateUtils.addDaysToDate(previousStart, elapsedDays);
+    return cutoff.isBefore(from) ? cutoff : from;
+  }
+
+  String _change<T extends num>(T delta, String Function(T) format) {
+    if (delta == 0) return "Sama";
+    final amount = format(delta);
+    return delta > 0 ? "+$amount" : amount;
+  }
+
   Widget _buildToggle(BuildContext context) {
     Widget option(String label, bool monthly) {
       final selected = _monthly == monthly;
       return Expanded(
         child: GestureDetector(
-          onTap: () => setState(() => _monthly = monthly),
+          onTap: selected
+              ? null
+              : () => setState(() {
+                    _monthly = monthly;
+                    _periodOffset = 0;
+                  }),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 200),
             padding: const EdgeInsets.symmetric(vertical: 12),
@@ -172,8 +257,10 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   Widget _buildSportRecords(SportType type, List<Activity> list) {
     final longest = list.reduce((a, b) => a.distanceMeters >= b.distanceMeters ? a : b);
     final longestTime = list.reduce((a, b) => a.movingSeconds >= b.movingSeconds ? a : b);
-    // Minimal 1 km supaya rekaman sangat pendek tidak jadi rekor kecepatan
-    final eligible = list.where((a) => a.km >= 1).toList();
+    // Rekor pace dan kecepatan memerlukan minimal 1 km dan durasi positif.
+    final eligible = list
+        .where((a) => a.km >= 1 && a.speedKmh.isFinite && a.speedKmh > 0)
+        .toList();
     final fastest = eligible.isEmpty ? null : eligible.reduce((a, b) => a.speedKmh >= b.speedKmh ? a : b);
 
     return Card(
@@ -207,7 +294,20 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
       leading: Icon(icon, color: Theme.of(context).colorScheme.onSurfaceVariant),
       title: Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
       subtitle: Text("${from.title} · ${formatDate(from.startTime)}", style: const TextStyle(fontSize: 12)),
-      trailing: Text(value, style: AppTheme.display(20, color: AppTheme.accent)),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(value, style: AppTheme.display(20, color: AppTheme.accent)),
+          const SizedBox(width: 4),
+          const Icon(Icons.chevron_right),
+        ],
+      ),
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ActivityDetailScreen(activity: from),
+        ),
+      ),
     );
   }
 

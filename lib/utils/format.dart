@@ -82,4 +82,4 @@ String defaultTitle(SportType type, DateTime start) {
 }
 
 DateTime startOfWeek(DateTime d) =>
-    DateTime(d.year, d.month, d.day).subtract(Duration(days: d.weekday - 1));
+    DateTime(d.year, d.month, d.day - d.weekday + 1);

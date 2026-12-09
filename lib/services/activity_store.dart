@@ -32,6 +32,16 @@ class ActivityStore extends JsonListStore<Activity> {
     return recorded.length == loaded.length ? null : recorded;
   }
 
+  List<Activity> search(String query, {SportType? sport}) {
+    final keyword = query.trim().toLowerCase();
+    return activities.where((activity) {
+      if (sport != null && activity.type != sport) return false;
+      return keyword.isEmpty ||
+          activity.title.toLowerCase().contains(keyword) ||
+          activity.description.toLowerCase().contains(keyword);
+    }).toList();
+  }
+
   List<Activity> between(DateTime from, DateTime to) =>
       activities.where((a) => !a.startTime.isBefore(from) && a.startTime.isBefore(to)).toList();
 }
